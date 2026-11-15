@@ -17,6 +17,11 @@
  */
 (function () {
   'use strict';
+  // Switched off 2026-11-14 while Brandon decides whether to hold people's data at all.
+  // false: init() returns before contacting the server, so no sign-in pill, no library
+  // strip, nothing leaves the page.  nginx also blocks /api/auth and /api/programs.
+  // To bring it back set true here and restore the two nginx locations.
+  const ENABLED = false;
   const H = { 'X-Requested-With': 'OpenMindstorms' };
   const AUTOSAVE_MS = 5000;
   let cfg = null, user = null, providers = [], cloud = null;  // cloud = {id, name, updated}
@@ -196,6 +201,7 @@
   /* ------------------------------------------------------------- init */
   async function init(options) {
     cfg = options;
+    if (!ENABLED) return;
     loadCloud();
     let me;
     try { me = await api('GET', '/api/auth/me'); } catch (e) { return; }   // no service: stay invisible

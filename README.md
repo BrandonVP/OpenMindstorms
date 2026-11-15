@@ -272,6 +272,10 @@ can download the raw events as CSV.
 
 ### Accounts and the program library (optional)
 
+**Switched off since 2026-11-14.** The code is kept, but the pages show no sign-in and
+nginx answers 404 on `/api/auth` and `/api/programs`. To turn it back on, set
+`ENABLED = true` in `web/shared/account.js` and restore the commented nginx locations.
+
 Nobody has to sign in: every Workbench keeps its draft in the browser and opens and
 saves files as before. Signing in adds a **library**: programs saved by name on the
 server, opened from any computer, autosaved while you work (5 s after the last change,
