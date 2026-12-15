@@ -10,6 +10,8 @@
   try {
     const B = OpenNXT.blocks; if (!B) throw new Error('blocks module did not load');
     for (const ex of B.examples) { const ws = new Blockly.Workspace(); Blockly.serialization.workspaces.load(ex.json, ws); say('=== ' + ex.name + ' ===\n' + B.generate(ws)); ws.dispose(); }
+    const bumper = B.examples.find(ex => ex.name.startsWith('Bumper car')); const bws = new Blockly.Workspace(); Blockly.serialization.workspaces.load(bumper.json, bws);
+    if (!B.generate(bws).includes('Sensor(S1) == 1')) throw new Error('touch block must read Sensor(S1), not compare the port constant S1'); bws.dispose();
     const types = []; const walk = c => { for (const i of c) { if (i.kind === 'block') types.push(i.type); if (i.contents) walk(i.contents); } }; walk(B.toolbox.contents);
     const ws2 = new Blockly.Workspace(); const hat = ws2.newBlock('nxt_program'); let prev = null;
     for (const t of types) { const b = ws2.newBlock(t); if (b.previousConnection) { if (!prev) hat.getInput('DO').connection.connect(b.previousConnection); else prev.nextConnection.connect(b.previousConnection); if (b.nextConnection) prev = b; } }
