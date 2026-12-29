@@ -394,6 +394,12 @@ var OpenEV3 = (typeof OpenEV3 !== 'undefined') ? OpenEV3 : {};
         blk('ev3_switch', null, { COND: { block: blk('ev3_compare', { OP: 'LT' }, { A: { block: blk('ev3_ultrasonic', { PORT: '4', MODE: '0' }) }, B: n(25) }) },
           DO: { block: chain([blk('ev3_move_steering', { PORTS: 'BC', MODE: 'SECONDS', THEN: 'BRAKE' }, { STEER: n(0), POWER: n(-40), AMOUNT: n(0.4) }), blk('ev3_move_steering', { PORTS: 'BC', MODE: 'DEGREES', THEN: 'BRAKE' }, { STEER: n(100), POWER: n(40), AMOUNT: n(300) })]) },
           ELSE: { block: blk('ev3_move_steering', { PORTS: 'BC', MODE: 'ON', THEN: 'BRAKE' }, { STEER: n(0), POWER: n(50), AMOUNT: n(1) }) } })]) } })])] } } },
+    { name: 'Wall avoider (infrared)', json: { blocks: { languageVersion: 0, blocks: [hat('ev3_program', 40, 40, null, [
+      blk('ev3_loop_forever', null, { DO: { block: chain([
+        blk('ev3_display_value', { LINE: '1', DEC: '0' }, { VAL: { block: blk('ev3_infrared', { PORT: '4', MODE: 'PROX' }) } }),
+        blk('ev3_switch', null, { COND: { block: blk('ev3_compare', { OP: 'LT' }, { A: { block: blk('ev3_infrared', { PORT: '4', MODE: 'PROX' }) }, B: n(30) }) },
+          DO: { block: chain([blk('ev3_move_steering', { PORTS: 'BC', MODE: 'SECONDS', THEN: 'BRAKE' }, { STEER: n(0), POWER: n(-40), AMOUNT: n(0.4) }), blk('ev3_move_steering', { PORTS: 'BC', MODE: 'DEGREES', THEN: 'BRAKE' }, { STEER: n(100), POWER: n(40), AMOUNT: n(300) })]) },
+          ELSE: { block: blk('ev3_move_steering', { PORTS: 'BC', MODE: 'ON', THEN: 'BRAKE' }, { STEER: n(0), POWER: n(50), AMOUNT: n(1) }) } })]) } })])] } } },
     { name: 'Line follower (colour sensor)', json: { blocks: { languageVersion: 0, blocks: [hat('ev3_program', 40, 40, null, [
       blk('ev3_loop_forever', null, { DO: { block: blk('ev3_switch', null, { COND: { block: blk('ev3_compare', { OP: 'LT' }, { A: { block: blk('ev3_color_value', { PORT: '3', MODE: '0' }) }, B: n(40) }) },
         DO: { block: blk('ev3_move_steering', { PORTS: 'BC', MODE: 'ON', THEN: 'BRAKE' }, { STEER: n(-30), POWER: n(30), AMOUNT: n(1) }) },

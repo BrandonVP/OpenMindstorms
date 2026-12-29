@@ -50,6 +50,28 @@ task main()
     }
 }
 ` },
+  { name: 'Wall avoider (infrared)', source: `// Back up and turn away when the infrared sensor on port 4 reads under 30.
+// The reading is a 0 to 100 scale (bigger = further), not centimeters.
+task main()
+{
+    while (true)
+    {
+        int near = SensorIR(S4);
+        NumOut(0, LCD_LINE1, near);
+        if (near < 30)
+        {
+            OnRevSync(OUT_BC, 40, 0);
+            Wait(400);
+            RotateMotorEx(OUT_BC, 40, 300, 100, true, true);
+        }
+        else
+        {
+            OnFwdSync(OUT_BC, 50, 0);
+        }
+        Wait(50);
+    }
+}
+` },
   { name: 'Line follower (colour sensor)', source: `// Follow the edge of a black line with the colour sensor on port 3.
 #define THRESHOLD 40
 #define SPEED 30

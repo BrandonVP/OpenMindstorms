@@ -108,4 +108,24 @@ module.exports = function (ctx, test, assert, eq) {
     assert.throws(() => E.assemble('vmthread MAIN {\n  FOO(1)\n}'), /unknown opcode FOO/);
     assert.throws(() => E.assemble('vmthread MAIN {\n  ADD32(x, 1, x)\n}'), /unknown name "x"/);
   });
+
+  test('evc: the infrared wall avoider example drives when clear and backs away when near', async () => {
+    const fs = require('fs'), path = require('path'), vm = require('vm');
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'data', 'evc_examples.js'), 'utf8'), ctx, { filename: 'evc_examples.js' });
+    const ex = ctx.OpenEV3.evcExamples.find(e => e.name === 'Wall avoider (infrared)'); assert.ok(ex, 'example is in the list');
+    const c = E.compile(ex.source);
+    const run = async reading => {
+      const b = new V.BrickState(); b.inputs[3] = { type: 33, mode: 0, values: [reading] };
+      const m = new V.VM(b, c.globals, 0, c.main); m.b.clock = (() => { let t = 0; return () => (t += 0.2); })();
+      await assert.rejects(() => m.run(3000), /too long/);   // it loops forever by design
+      return b;
+    };
+    const far = await run(80), near = await run(10);
+    assert.strictEqual(far.display[0], '(0,0) 80'); assert.strictEqual(near.display[0], '(0,0) 10');
+    assert.ok(far.log.some(l => /_SYNC 6 speed 50 /.test(l)), 'drives forward when clear');
+    assert.ok(!far.log.some(l => /speed -40 /.test(l)), 'does not back up when clear');
+    assert.ok(near.log.some(l => /_SYNC 6 speed -40 /.test(l)), 'backs up when near');
+    assert.ok(near.log.some(l => /STEP_SYNC 6 speed 40 turn /.test(l)), 'turns away when near');
+    assert.ok(!near.log.some(l => /speed 50 /.test(l)), 'does not drive forward when near');
+  });
 };
