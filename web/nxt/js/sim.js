@@ -12,6 +12,11 @@ var OpenNXT = (typeof OpenNXT !== 'undefined') ? OpenNXT : {};
       this.files = { 'Untitled-1.rxe': new Uint8Array(300), 'Woops.rso': new Uint8Array(1500) };
       this.handles = {}; this.nextHandle = 0; this.running = null;
       this.motors = [0, 1, 2].map(() => ({ power: 0, mode: 0, reg: 0, turn: 0, run: 0, limit: 0, tacho: 0, block: 0, rot: 0 }));
+      this.motorAttached = [true, true, true];   // false: nothing plugged in, the rotation count never moves
+      // How a motor moves.  Neither set: a move happens at once (limit degrees, or 360).  motorStep N: a
+      // running motor turns N degrees each time its state is read (tests).  motorRate N: it turns in real
+      // time, N degrees a second at full power (the simulator in the page).
+      this.motorStep = 0; this.motorRate = 0;
       this.sensors = [0, 1, 2, 3].map(() => ({ type: 0, mode: 0, raw: 1023, scaled: 0 }));
       this.ultrasonicCm = [40, 40, 40, 40]; this.lsReply = [[], [], [], []];
       this.mailboxes = Array.from({ length: 20 }, () => []);
@@ -37,14 +42,21 @@ var OpenNXT = (typeof OpenNXT !== 'undefined') ? OpenNXT : {};
       const port = a[0], power = P.rdI8(a[1]), mode = a[2], reg = a[3], turn = P.rdI8(a[4]), run = a[5], limit = P.rdU32(a, 6);
       if (port !== P.PORT_ALL && port > 2) return [0xF0, []];
       for (const p of (port === P.PORT_ALL ? [0, 1, 2] : [port])) {
-        const m = this.motors[p]; Object.assign(m, { power, mode, reg, turn, run, limit });
-        if ((mode & P.MOTOR.ON) && run !== P.RUN.IDLE && power) { let d = limit || 360; if (power < 0) d = -d; m.tacho += d; m.block += d; m.rot += d; if (limit) m.run = P.RUN.IDLE; }
+        const m = this.motors[p]; if (this.motorRate) this.advance(p); Object.assign(m, { power, mode, reg, turn, run, limit });
+        if ((mode & P.MOTOR.ON) && run !== P.RUN.IDLE && power && this.motorAttached[p]) {
+          if (this.motorStep || this.motorRate) { m.left = limit || Infinity; m.t = Date.now(); m.acc = 0; continue; }   // turns gradually, see c06
+          let d = limit || 360; if (power < 0) d = -d; m.tacho += d; m.block += d; m.rot += d; if (limit) m.run = P.RUN.IDLE; }
       }
       return [];
     }
     c05(a) { if (a[0] > 3) return [0xF0, []]; Object.assign(this.sensors[a[0]], { type: a[1], mode: a[2] }); return []; }
-    c06(a) { const p = a[0]; if (p > 2) return [0xF0, []]; const m = this.motors[p];
+    c06(a) { const p = a[0]; if (p > 2) return [0xF0, []]; const m = this.motors[p]; this.advance(p);
       return [p, P.s8(m.power), m.mode, m.reg, P.s8(m.turn), m.run, ...P.u32(m.limit), ...P.u32(m.tacho >>> 0), ...P.u32(m.block >>> 0), ...P.u32(m.rot >>> 0)]; }
+    advance(p) { const m = this.motors[p];
+      if ((this.motorStep || this.motorRate) && this.motorAttached[p] && (m.mode & P.MOTOR.ON) && m.run !== P.RUN.IDLE && m.power && m.left > 0) {
+        let want = this.motorStep;
+        if (!want) { const now = Date.now(); m.acc += this.motorRate * Math.abs(m.power) / 100 * (now - m.t) / 1000; m.t = now; want = Math.floor(m.acc); m.acc -= want; }
+        const n = Math.min(want, m.left), d = m.power < 0 ? -n : n; m.left -= n; m.tacho += d; m.block += d; m.rot += d; if (m.left <= 0) m.run = P.RUN.IDLE; } }
     c07(a) { const p = a[0]; if (p > 3) return [0xF0, []]; const s = this.sensors[p];
       return [p, 1, 0, s.type, s.mode, ...P.u16(s.raw), ...P.u16(s.raw), ...P.u16(s.scaled & 0xFFFF), ...P.u16(s.scaled & 0xFFFF)]; }
     c08(a) { this.sensors[a[0]].scaled = 0; return []; }

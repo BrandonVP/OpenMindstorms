@@ -67,6 +67,64 @@ test('files', async () => {
   assert.strictEqual((await nxt.deviceInfo()).freeFlash, 100000 - 5);
 });
 
+test('expected answers are not counted as errors', async () => {
+  const t = new S.SimTransport(); const nxt = new NXT(t);
+  await nxt.listFiles(); await nxt.listFiles('*.ric');
+  await nxt.upload('new.rxe', new Uint8Array(100)); await nxt.upload('new.rxe', new Uint8Array(120));
+  assert.strictEqual(nxt.stats.errors, 0);
+  eq(Object.keys(t.nxt.handles), []);                      // every search and file handle closed again
+  // a brick that closes the search handle itself when the list ends (the real firmware may)
+  const next = t.nxt.c87; t.nxt.c87 = function (a) { const r = next.call(this, a); if (r[0] === 0x83) { delete this.handles[a[0]]; r[0] = 0x87; } return r; };
+  eq((await nxt.listFiles()).map(f => f.name), ['Untitled-1.rxe', 'Woops.rso', 'new.rxe']);
+  assert.strictEqual(nxt.stats.errors, 0);
+  await assert.rejects(() => nxt.deleteFile('nope.rxe'), e => e.status === 0x87);   // a real failure still counts
+  assert.strictEqual(nxt.stats.errors, 1);
+});
+
+test('self test: motors found by their rotation count, sensor ports reported', async () => {
+  const t = new S.SimTransport(); const nxt = new NXT(t);
+  t.nxt.motorAttached = [true, false, true];
+  await nxt.setInputMode(1, 'touch'); t.nxt.sensors[0].scaled = 1;
+  await nxt.ultrasonicSetup(4); t.nxt.ultrasonicCm[3] = 23;
+  t.nxt.motorStep = 6;                                     // motors turn 6 degrees per status read, like a real one being watched
+  const steps = []; const r = await nxt.selfTest({ settleMs: 0, timeoutMs: 30, onStep: s => steps.push(s) });
+  eq(r.motors.map(m => [m.port, m.moved]), [['A', true], ['B', false], ['C', true]]);
+  eq([r.motors[0].out, r.motors[0].off], [18, 0]);         // braked just past 15 degrees, then driven back to where it started
+  eq(t.nxt.motors.map(m => m.rot), [0, 0, 0]);
+  for (const p of ['A', 'B', 'C']) { const s = await nxt.getOutputState(p); assert.strictEqual(s.mode, 0); assert.strictEqual(s.runState, 0); }   // all left coasting
+  eq(r.sensors.map(s => [s.port, s.set, s.typeName]), [[1, true, 'touch'], [2, false, 'none'], [3, false, 'none'], [4, true, 'ultrasonic']]);
+  assert.strictEqual(r.sensors[0].scaled, 1); assert.strictEqual(r.sensors[3].cm, 23);
+  eq(r.files.map(f => f.name), ['Untitled-1.rxe', 'Woops.rso']);
+  eq(steps, ['Reading sensor ports', 'Checking motor A', 'Checking motor B', 'Checking motor C', 'Listing files']);
+  assert.strictEqual(nxt.stats.errors, 0);
+  // a link that dies mid-test still reports the failure
+  t.nxt.handle = () => null; nxt.timeout = 20;
+  await assert.rejects(() => nxt.selfTest({ settleMs: 0 }), /no reply/);
+});
+
+test('motor check stops the motor itself instead of trusting the brick\'s degree limit', async () => {
+  const t = new S.SimTransport(); const nxt = new NXT(t); t.nxt.motorStep = 5;
+  await nxt.resetMotorPosition('B'); t.nxt.motors[1].rot = -400;                    // any starting count, negative too
+  const r = await nxt.probeMotor('B', { settleMs: 0 });
+  eq([r.moved, r.out, r.off], [true, 15, 0]); assert.strictEqual(t.nxt.motors[1].rot, -400);
+  const sets = t.nxt.log.filter(e => e.cmd === P.CMD.SET_OUTPUT_STATE).map(e => [P.rdI8(e.args[1]), e.args[2], P.rdU32(e.args, 6)]);
+  eq(sets, [[40, 7, 60], [0, 7, 0], [-40, 7, 60], [0, 7, 0], [0, 0, 0]]);           // out, brake, back, brake, coast
+  // a motor wired the other way round counts backwards: still found, still returned
+  const c06 = t.nxt.c06; t.nxt.c06 = function (a) { const m = this.motors[a[0]]; const before = m.rot; const out = c06.call(this, a); const d = m.rot - before; m.rot = before - d; return c06.call(Object.assign(Object.create(this), { motorStep: 0 }), a); };
+  const r2 = await nxt.probeMotor('B', { settleMs: 0 });
+  eq([r2.moved, r2.out, r2.off], [true, 15, 0]);
+  // a motor that turns in real time (the simulator in the page): 360 degrees a second at power 40
+  t.nxt.c06 = c06; t.nxt.motorStep = 0; t.nxt.motorRate = 900;
+  const r4 = await nxt.probeMotor('B', { settleMs: 0 });
+  assert.ok(r4.moved && r4.out >= 15 && r4.out <= 40 && r4.off <= 25, JSON.stringify(r4));
+  t.nxt.motorRate = 0; t.nxt.motorStep = 5;
+  // nothing on the port: gives up after the timeout, no return leg
+  t.nxt.c06 = c06; t.nxt.motorAttached[1] = false; t.nxt.log.length = 0;
+  const r3 = await nxt.probeMotor('B', { settleMs: 0, timeoutMs: 30 });
+  eq([r3.moved, r3.out], [false, 0]);
+  assert.strictEqual(t.nxt.log.filter(e => e.cmd === P.CMD.SET_OUTPUT_STATE).length, 3);   // out, brake, coast
+});
+
 test('timeouts and unknown commands', async () => {
   const t = new S.SimTransport(); const nxt = new NXT(t); nxt.timeout = 20;
   await assert.rejects(() => nxt.call(P.T.DIRECT, 0x7F), e => e.status === 0xBE);

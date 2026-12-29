@@ -1,6 +1,6 @@
 /* OpenNXT - block programming modelled on NXT-G's palette, generating NXC.
  * Palette: Common (Move, Sound, Display, Wait, Loop, Switch), Action (Motor, Send
- * message), Sensor (touch, light, sound, ultrasonic, colour, rotation, timer,
+ * message), Sensor (touch, light, sound, ultrasonic, color, rotation, timer,
  * buttons, receive message), Flow (stop), Data (logic, math, compare, range,
  * random, variables, text), Advanced (reset motor, file logging), My Blocks. */
 var OpenNXT = (typeof OpenNXT !== 'undefined') ? OpenNXT : {};
@@ -8,7 +8,7 @@ var OpenNXT = (typeof OpenNXT !== 'undefined') ? OpenNXT : {};
   'use strict';
   if (typeof Blockly === 'undefined') { ns.blocks = null; return; }
 
-  // NXT-G palette colours: Common green, Action green, Sensor yellow, Flow orange, Data red, Advanced blue
+  // NXT-G palette colors: Common green, Action green, Sensor yellow, Flow orange, Data red, Advanced blue
   const C = { program: '#5a7d2a', common: '#3f9a3f', action: '#2e9e5b', sensor: '#d4a017', flow: '#e8871e',
     data: '#c0392b', advanced: '#2f7ed8', my: '#7a5230', math: '#5c7cfa', vars: '#c2185b' };
   const PORTS = [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']];
@@ -69,8 +69,8 @@ var OpenNXT = (typeof OpenNXT !== 'undefined') ? OpenNXT : {};
     { type: 'nxt_light', message0: 'light sensor %1 %2', args0: [{ type: 'field_dropdown', name: 'PORT', options: PORTS }, { type: 'field_dropdown', name: 'LAMP', options: [['lamp on', 'ACTIVE'], ['ambient', 'PASSIVE']] }], output: 'Number', colour: C.sensor, tooltip: 'Brightness 0..100.' },
     { type: 'nxt_sound', message0: 'sound sensor %1', args0: [{ type: 'field_dropdown', name: 'PORT', options: PORTS }], output: 'Number', colour: C.sensor, tooltip: 'Loudness 0..100.' },
     { type: 'nxt_ultrasonic', message0: 'ultrasonic sensor %1 cm', args0: [{ type: 'field_dropdown', name: 'PORT', options: PORTS }], output: 'Number', colour: C.sensor, tooltip: 'Distance in cm (255 = nothing in range).' },
-    { type: 'nxt_color', message0: 'colour sensor %1 sees %2', args0: [{ type: 'field_dropdown', name: 'PORT', options: PORTS }, { type: 'field_dropdown', name: 'COLOR', options: COLORS }], output: 'Boolean', colour: C.sensor, tooltip: 'NXT 2.0 colour sensor.' },
-    { type: 'nxt_color_value', message0: 'colour sensor %1 colour number', args0: [{ type: 'field_dropdown', name: 'PORT', options: PORTS }], output: 'Number', colour: C.sensor, tooltip: '1 black, 2 blue, 3 green, 4 yellow, 5 red, 6 white.' },
+    { type: 'nxt_color', message0: 'color sensor %1 sees %2', args0: [{ type: 'field_dropdown', name: 'PORT', options: PORTS }, { type: 'field_dropdown', name: 'COLOR', options: COLORS }], output: 'Boolean', colour: C.sensor, tooltip: 'NXT 2.0 color sensor.' },
+    { type: 'nxt_color_value', message0: 'color sensor %1 color number', args0: [{ type: 'field_dropdown', name: 'PORT', options: PORTS }], output: 'Number', colour: C.sensor, tooltip: '1 black, 2 blue, 3 green, 4 yellow, 5 red, 6 white.' },
     { type: 'nxt_rotation', message0: 'motor %1 degrees turned', args0: [{ type: 'field_dropdown', name: 'OUT', options: MOTOR }], output: 'Number', colour: C.sensor, tooltip: 'The motor\'s built-in rotation sensor.' },
     { type: 'nxt_reset_rotation', message0: 'reset motor %1 degrees', args0: [{ type: 'field_dropdown', name: 'OUT', options: MOTOR }], previousStatement: null, nextStatement: null, colour: C.advanced },
     { type: 'nxt_timer', message0: 'timer %1 seconds', args0: [{ type: 'field_dropdown', name: 'T', options: [['1', '1'], ['2', '2'], ['3', '3']] }], output: 'Number', colour: C.sensor },
@@ -287,5 +287,5 @@ var OpenNXT = (typeof OpenNXT !== 'undefined') ? OpenNXT : {};
     ] }, variables: [{ name: 'count', id: 'v_count' }] } },
   ];
 
-  ns.blocks = { toolbox, themeFor, generate, generator: G, starter, examples, colours: C };
+  ns.blocks = { toolbox, themeFor, generate, generator: G, starter, examples, colors: C };
 })(OpenNXT);

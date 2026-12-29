@@ -85,9 +85,10 @@ class NXT:
 
     # ------------------------------------------------------------- core
     def call(self, msg_type: int, command: int, payload: bytes = b"",
-             ok_statuses: Tuple[int, ...] = (0,), timeout: Optional[float] = None) -> Tuple[int, bytes]:
+             ok_statuses: Optional[Tuple[int, ...]] = (0,), timeout: Optional[float] = None) -> Tuple[int, bytes]:
         """Send a command.  Returns (status, reply payload); raises NxtError on a
-        status that is not in ``ok_statuses``.  No-reply types return (0, b'')."""
+        status that is not in ``ok_statuses`` (``None`` accepts any status).
+        No-reply types return (0, b'')."""
         msg = P.build(msg_type, command, payload)
         self.stats["sent"] += 1
         if self.verbose:
@@ -110,7 +111,7 @@ class NXT:
                 self.stats["errors"] += 1
                 raise TimeoutError(f"unexpected reply to {P.command_name(command)}: {P.hexs(reply)}")
         _, status, data = P.parse_reply(reply)
-        if status not in ok_statuses:
+        if ok_statuses is not None and status not in ok_statuses:
             self.stats["errors"] += 1
             raise P.NxtError(command, status)
         return status, data
@@ -282,27 +283,24 @@ class NXT:
     # ------------------------------------------------------------- files
     def list_files(self, pattern: str = "*.*") -> List[Tuple[str, int]]:
         out = []
-        try:
-            d = self.system(P.FIND_FIRST, P.name20(pattern))
-        except P.NxtError as e:
-            if e.status in (0x87, 0x83):
-                return out
-            raise
+        # "File not found" / "no more files" is how the brick ends a listing: an expected
+        # answer, so it is accepted here instead of being counted as an error.
+        end = (0, 0x83, 0x87)
+        status, d = self.call(P.SYSTEM, P.FIND_FIRST, P.name20(pattern), end)
+        if status:
+            return out
         handle = d[0]
-        out.append((P.cstr(d[1:21]), struct.unpack("<I", d[21:25])[0]))
         try:
             while True:
-                d = self.system(P.FIND_NEXT, bytes([handle]))
-                handle = d[0]
                 out.append((P.cstr(d[1:21]), struct.unpack("<I", d[21:25])[0]))
-        except P.NxtError as e:
-            if e.status not in (0x83, 0x87):
-                raise
+                status, d = self.call(P.SYSTEM, P.FIND_NEXT, bytes([handle]), end)
+                if status:
+                    break
+                handle = d[0]
         finally:
-            try:
-                self.system(P.CLOSE, bytes([handle]))
-            except P.NxtError:
-                pass
+            # The firmware may already have closed the search handle when the list
+            # ended, so whatever it answers to this tidy-up is fine.
+            self.call(P.SYSTEM, P.CLOSE, bytes([handle]), ok_statuses=None)
         return out
 
     def delete_file(self, name: str) -> None:
@@ -311,11 +309,8 @@ class NXT:
     def upload(self, name: str, data: bytes, progress: Progress = None, replace: bool = True) -> None:
         """Write ``data`` to the brick as ``name`` (program, sound, picture or data)."""
         if replace:
-            try:
-                self.delete_file(name)
-            except P.NxtError as e:
-                if e.status not in (0x87, 0xBD):
-                    raise
+            # the old file not being there is the usual case, not an error
+            self.call(P.SYSTEM, P.DELETE, P.name20(name), (0, 0x87, 0xBD))
         op = P.OPEN_WRITE_LINEAR if P.is_linear_file(name) else P.OPEN_WRITE
         handle = self.system(op, P.name20(name) + struct.pack("<I", len(data)))[0]
         try:

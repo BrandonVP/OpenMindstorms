@@ -132,12 +132,14 @@ class BrickTests(unittest.TestCase):
         self.nxt.upload("test.rxe", b"abc")              # replace
         self.assertEqual(self.sim.files["test.rxe"], b"abc")
         self.nxt.upload("log.txt", b"1,2,3")
+        self.assertEqual(self.nxt.stats["errors"], 0)     # end of a listing, replacing a new file: not errors
         self.assertEqual([c for c, _ in self.sim.log if c == P.OPEN_WRITE][-1], P.OPEN_WRITE)
         self.nxt.delete_file("test.rxe")
         self.assertNotIn("test.rxe", self.sim.files)
         with self.assertRaises(P.NxtError) as cm:
             self.nxt.delete_file("test.rxe")
         self.assertEqual(cm.exception.status, 0x87)
+        self.assertEqual(self.nxt.stats["errors"], 1)     # a real failure still counts
 
     def test_timeout_and_unknown_command(self):
         self.nxt.timeout = 0.02

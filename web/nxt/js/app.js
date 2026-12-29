@@ -55,7 +55,7 @@
   async function connect() {
     const kind = linkKind();
     try {
-      if (kind === 'sim') { simT = new S.SimTransport(); transport = simT; }
+      if (kind === 'sim') { simT = new S.SimTransport(); simT.nxt.motorRate = 900; transport = simT; }
       else if (kind === 'usb') transport = new T.UsbTransport();
       else transport = new T.BluetoothSerialTransport();
       setLink('busy', 'Opening…');
@@ -105,15 +105,37 @@
   $('btnBeep').addEventListener('click', () => run('Beep', () => nxt.playTone(880, 200)));
   $('btnRename').addEventListener('click', () => run('Rename', async () => { const n = $('newName').value.trim(); if (!n) throw new Error('enter a name (up to 15 characters)'); await nxt.setBrickName(n); await refreshInfo(); toast('Brick is now called ' + n, 'good'); }));
   $('btnSelfTest').addEventListener('click', () => run('Self test', async () => {
-    await nxt.playTone(523, 150); await sleep(200);
-    const vals = [];
-    for (let p = 1; p <= 4; p++) { const v = await nxt.getInputValues(p); vals.push('port ' + p + ': ' + v.typeName + ' ' + v.scaled); }
-    await nxt.motorRun('A', 50, 10); await sleep(300); await nxt.motorRun('A', -50, 10); await sleep(300); await nxt.motorStop('A', false);
-    files = await nxt.listFiles(); renderFiles();
-    await refreshInfo();
-    await nxt.playTone(784, 200);
-    toast('Self test done: ' + vals.join(', ') + '; ' + files.length + ' files', 'good', 8000);
+    const list = $('selfTestOut'); list.hidden = false; list.textContent = '';
+    const line = (cls, mark, text) => { const li = document.createElement('li'); li.className = cls; if (cls === 'head') li.textContent = text; else { li.appendChild(document.createElement('span')).textContent = mark; li.appendChild(document.createElement('div')).textContent = text; } list.appendChild(li); return li.lastChild; };
+    const head = line('head', '', 'Self test running…').parentNode;
+    try {
+      await nxt.playTone(523, 150); await sleep(200);
+      const r = await nxt.selfTest({ onStep: t => { head.textContent = 'Self test: ' + t.toLowerCase() + '…'; setLink('busy', t); } });
+      files = r.files; renderFiles();
+      await refreshInfo();
+      await nxt.playTone(784, 200);
+      const found = r.motors.filter(m => m.moved).map(m => m.port);
+      head.textContent = 'Self test, ' + new Date().toTimeString().slice(0, 8);
+      line('ok', '✓', 'Brick ' + $('infoName').textContent + ' answers: firmware ' + $('fwText').textContent + ', battery ' + $('battText').textContent + '. Two beeps sent.');
+      for (const m of r.motors) line(m.moved ? 'ok' : 'no', m.moved ? '✓' : '–', 'Motor ' + m.port + ': ' + (m.moved ? 'found, it turned ' + m.out + '° and back' : 'no movement (nothing plugged in, or the motor is blocked)'));
+      for (const s of r.sensors) line(s.set ? 'ok' : 'no', s.set ? '✓' : '–', 'Sensor port ' + s.port + ': ' + (s.set ? sensorLabel(s.typeName) + ', reads ' + sensorReading(s) : 'no sensor type set'));
+      if (r.sensors.some(s => !s.set)) {
+        const tip = line('tip', 'i', 'An NXT cannot tell which sensor is plugged in, and the brick has no menu for it. Tell it from this page: ');
+        const go = document.createElement('a'); go.href = '#control'; go.textContent = 'open Control, Sensors'; go.addEventListener('click', e => { e.preventDefault(); showView('control'); $('sensorHead').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+        tip.append(go, ', choose what is plugged into each port and press Apply. Then run the self test again.');
+      }
+      line('ok', '✓', r.files.length + (r.files.length === 1 ? ' file' : ' files') + ' on the brick.');
+      toast('Self test done: ' + (found.length ? 'motor' + (found.length > 1 ? 's ' : ' ') + found.join(', ') + ' found' : 'no motor found'), found.length ? 'good' : '', 5000);
+    } catch (e) { head.textContent = 'Self test stopped'; line('bad', '✗', errorText(e)); throw e; }
   }));
+  // Names and readings for the self test list, worded like the Control page.
+  function sensorLabel(typeName) { const o = document.querySelector('.sensor [data-type] option[value="' + typeName + '"]'); return o ? o.textContent : typeName.replace(/_/g, ' '); }
+  function sensorReading(s) {
+    if (s.typeName === 'ultrasonic') return s.noAnswer ? 'nothing (the sensor did not answer)' : s.cm === null ? 'nothing in range' : s.cm + ' cm';
+    if (s.typeName === 'touch') return s.scaled ? 'pressed' : 'free';
+    if (s.typeName === 'color') return String(P.COLOR_NAMES[s.scaled] || s.scaled);
+    return String(s.scaled);
+  }
   [1, 2, 3, 4].forEach(n => $('simS' + n).addEventListener('input', e => { $('simS' + n + 'v').textContent = e.target.value; if (!simT) return; if (n === 4) simT.nxt.ultrasonicCm[3] = Number(e.target.value); else simT.nxt.sensors[n - 1].scaled = Number(e.target.value); }));
 
   /* ---------------------------------------------------------- program: name on the brick */

@@ -28,7 +28,7 @@ var OpenNXT = (typeof OpenNXT !== 'undefined') ? OpenNXT : {};
         if (this.log) this.log('rx', reply, '');
         if (reply.length >= 2 && reply[0] === T.REPLY && reply[1] === command) {
           const r = P.parseReply(reply);
-          if (!okStatuses.includes(r.status)) { this.stats.errors++; throw new P.NxtError(command, r.status); }
+          if (okStatuses !== 'any' && !okStatuses.includes(r.status)) { this.stats.errors++; throw new P.NxtError(command, r.status); }
           return r;
         }
         if (Date.now() >= deadline) { this.stats.errors++; throw new Error('unexpected reply to ' + P.commandName(command)); }
@@ -80,6 +80,35 @@ var OpenNXT = (typeof OpenNXT !== 'undefined') ? OpenNXT : {};
       s.running = !!(s.mode & P.MOTOR.ON) && s.runState !== P.RUN.IDLE;
       return s;
     }
+    // Is a motor plugged in?  The NXT cannot say, so turn the port a little and watch its
+    // rotation sensor: a port with no motor (or a blocked one) counts nothing.
+    // The brick's own degree limit only cuts the power and lets the motor coast on (a 30
+    // degree limit ran 173 to 185 degrees on a real NXT), so the stop is done here: watch
+    // the count, brake as soon as it has moved far enough, then drive back to the start
+    // the same way.  The limit is still sent, as a backstop in case the link drops.
+    async probeMotor(port, opts) {
+      opts = opts || {};
+      const power = opts.power || 40, degrees = opts.degrees || 15;
+      const timeout = opts.timeoutMs === undefined ? 500 : opts.timeoutMs, settle = opts.settleMs === undefined ? 120 : opts.settleMs;
+      const pos = async () => (await this.getOutputState(port)).rotationCount;
+      const leg = async (dir, done) => {
+        await this.motorRun(port, dir * power, degrees * 4);
+        const t0 = Date.now();
+        for (;;) { if (done(await pos()) || Date.now() - t0 >= timeout) break; await sleep(4); }
+        await this.motorStop(port, true); await sleep(settle);
+        return pos();
+      };
+      const start = await pos();
+      let out = 0, off = 0, err = null;
+      try {
+        const p1 = await leg(1, p => Math.abs(p - start) >= degrees);
+        out = Math.abs(p1 - start);
+        if (out >= 3) { const fwd = p1 > start; off = Math.abs(await leg(-1, p => fwd ? p <= start : p >= start) - start); }
+      } catch (e) { err = e; }
+      try { await this.motorStop(port, false); } catch (e) { if (!err) err = e; }
+      if (err) throw err;
+      return { port, moved: out >= 3, out, off };
+    }
     async resetMotorPosition(port, relative) { await this.direct(C.RESET_MOTOR_POSITION, [P.motorPort(port), relative ? 1 : 0]); }
 
     // -- sensors
@@ -97,6 +126,21 @@ var OpenNXT = (typeof OpenNXT !== 'undefined') ? OpenNXT : {};
       v.typeName = P.SENSOR_TYPE_NAMES[v.sensorType] || ('0x' + v.sensorType.toString(16));
       v.modeName = P.SENSOR_MODE_NAMES[v.sensorMode & 0xE0] || ('0x' + v.sensorMode.toString(16));
       return v;
+    }
+    // What each sensor port is set to, and its reading.  The NXT has no way to detect a
+    // sensor: a port reads "none" until a program or SetInputMode gives it a type.
+    async readPorts() {
+      const out = [];
+      for (let port = 1; port <= 4; port++) {
+        const v = await this.getInputValues(port);
+        const e = { port, set: v.sensorType !== 0, typeName: v.typeName, modeName: v.modeName, scaled: v.scaled, raw: v.raw };
+        if (v.sensorType === P.SENSOR_TYPES.lowspeed_9v) {
+          e.typeName = 'ultrasonic';
+          try { e.cm = await this.ultrasonicCm(port); } catch (err) { e.noAnswer = true; }
+        }
+        out.push(e);
+      }
+      return out;
     }
     async sensorValue(port) { return (await this.getInputValues(port)).scaled; }
     async resetScaledValue(port) { await this.direct(C.RESET_INPUT_SCALED_VALUE, [P.sensorPort(port)]); }
@@ -139,20 +183,30 @@ var OpenNXT = (typeof OpenNXT !== 'undefined') ? OpenNXT : {};
     // -- files
     async listFiles(pattern) {
       const out = [];
-      let d;
-      try { d = await this.system(C.FIND_FIRST, P.name20(pattern || '*.*')); }
-      catch (e) { if (e.status === 0x87 || e.status === 0x83) return out; throw e; }
-      let handle = d[0];
-      out.push({ name: P.cstr(d.subarray(1, 21)), size: P.rdU32(d, 21) });
+      // "File not found" / "no more files" is how the brick ends a listing: an expected
+      // answer, so it is accepted here instead of being counted as an error.
+      const END = [0, 0x83, 0x87];
+      let r = await this.call(T.SYSTEM, C.FIND_FIRST, P.name20(pattern || '*.*'), END);
+      if (r.status) return out;
+      let handle = r.payload[0];
       try {
-        for (;;) { d = await this.system(C.FIND_NEXT, [handle]); handle = d[0]; out.push({ name: P.cstr(d.subarray(1, 21)), size: P.rdU32(d, 21) }); }
-      } catch (e) { if (e.status !== 0x83 && e.status !== 0x87) throw e; }
-      finally { try { await this.system(C.CLOSE, [handle]); } catch (e) { /* ignore */ } }
+        for (;;) {
+          const d = r.payload; out.push({ name: P.cstr(d.subarray(1, 21)), size: P.rdU32(d, 21) });
+          r = await this.call(T.SYSTEM, C.FIND_NEXT, [handle], END);
+          if (r.status) break;
+          handle = r.payload[0];
+        }
+      } finally {
+        // The firmware may already have closed the search handle when the list ended, so
+        // whatever it answers to this tidy-up is fine.
+        try { await this.call(T.SYSTEM, C.CLOSE, [handle], 'any'); } catch (e) { /* ignore */ }
+      }
       return out;
     }
     async deleteFile(name) { await this.system(C.DELETE, P.name20(name)); }
     async upload(name, data, progress, replace) {
-      if (replace !== false) { try { await this.deleteFile(name); } catch (e) { if (e.status !== 0x87 && e.status !== 0xBD) throw e; } }
+      // Replacing: the old file not being there is the usual case, not an error.
+      if (replace !== false) await this.call(T.SYSTEM, C.DELETE, P.name20(name), [0, 0x87, 0xBD]);
       const op = P.isLinearFile(name) ? C.OPEN_WRITE_LINEAR : C.OPEN_WRITE;
       const handle = (await this.system(op, [...P.name20(name), ...P.u32(data.length)]))[0];
       try {
@@ -181,6 +235,18 @@ var OpenNXT = (typeof OpenNXT !== 'undefined') ? OpenNXT : {};
         }
       } finally { try { await this.system(C.CLOSE, [handle]); } catch (e) { /* ignore */ } }
       return out.subarray(0, pos);
+    }
+    // Self test: report the sensor ports, check each motor port for a motor, list files.
+    async selfTest(opts) {
+      opts = opts || {};
+      const step = opts.onStep || (() => {});
+      step('Reading sensor ports');
+      const sensors = await this.readPorts();
+      const motors = [];
+      for (const port of ['A', 'B', 'C']) { step('Checking motor ' + port); motors.push(await this.probeMotor(port, opts)); }
+      step('Listing files');
+      const files = await this.listFiles();
+      return { sensors, motors, files };
     }
     async deleteUserFlash() { await this.system(C.DELETE_USER_FLASH, [], [0], 10000); }
   }
